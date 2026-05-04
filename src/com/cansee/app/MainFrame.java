@@ -1347,11 +1347,20 @@ public class MainFrame extends JFrame {
         private int[] getImageResolution(File file) {
         try {
             java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(file);
-            if (img == null) return null;
-            return new int[]{img.getWidth(), img.getHeight()};
-        } catch (Exception e) {
-            return null;
-        }
+            if (img != null && img.getWidth() > 0 && img.getHeight() > 0) {
+                return new int[]{img.getWidth(), img.getHeight()};
+            }
+        } catch (Exception ignored) {}
+        try {
+            ImageIcon icon = new ImageIcon(file.getAbsolutePath());
+            Image img = icon.getImage();
+            int w = img.getWidth(null);
+            int h = img.getHeight(null);
+            if (w > 0 && h > 0) {
+                return new int[]{w, h};
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     private boolean isResolutionSafe(File file, int scale, int iterations) {

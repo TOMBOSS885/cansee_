@@ -2,9 +2,11 @@ package com.cansee.app;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
 import java.io.File;
+import javax.imageio.ImageIO;
 import com.cansee.util.VideoProcessor;
 
 public class ImagePreview extends JComponent implements PropertyChangeListener {
@@ -27,18 +29,28 @@ public class ImagePreview extends JComponent implements PropertyChangeListener {
             File file = (File) e.getNewValue();
             if (file != null) {
                 if (UIConstants.isImageFile(file.getName())) {
-                    icon = new ImageIcon(file.getAbsolutePath());
-                    image = icon.getImage().getScaledInstance(
-                            UIConstants.PREVIEW_WIDTH, UIConstants.PREVIEW_HEIGHT, Image.SCALE_SMOOTH);
+                    icon = loadImageIcon(file);
+                    if (icon != null && icon.getIconWidth() > 0 && icon.getIconHeight() > 0) {
+                        image = icon.getImage().getScaledInstance(
+                                UIConstants.PREVIEW_WIDTH, UIConstants.PREVIEW_HEIGHT, Image.SCALE_SMOOTH);
+                    } else {
+                        image = null;
+                        icon = null;
+                    }
                     repaint();
                 } else if (VideoProcessor.isVideoFile(file.getName())) {
                     File previewFile = VideoProcessor.extractPreviewFrame(
                             file.getAbsolutePath(),
                             System.getProperty("java.io.tmpdir") + "/video_preview_" + System.currentTimeMillis() + ".jpg");
                     if (previewFile != null && previewFile.exists()) {
-                        icon = new ImageIcon(previewFile.getAbsolutePath());
-                        image = icon.getImage().getScaledInstance(
-                                UIConstants.PREVIEW_WIDTH, UIConstants.PREVIEW_HEIGHT, Image.SCALE_SMOOTH);
+                        icon = loadImageIcon(previewFile);
+                        if (icon != null && icon.getIconWidth() > 0 && icon.getIconHeight() > 0) {
+                            image = icon.getImage().getScaledInstance(
+                                    UIConstants.PREVIEW_WIDTH, UIConstants.PREVIEW_HEIGHT, Image.SCALE_SMOOTH);
+                        } else {
+                            image = null;
+                            icon = null;
+                        }
                     } else {
                         image = null;
                     }
@@ -52,6 +64,21 @@ public class ImagePreview extends JComponent implements PropertyChangeListener {
                 repaint();
             }
         }
+    }
+
+    private ImageIcon loadImageIcon(File file) {
+        try {
+            BufferedImage buf = ImageIO.read(file);
+            if (buf != null) {
+                return new ImageIcon(buf);
+            }
+        } catch (Exception ignored) {}
+        // Fallback: try Toolkit-based ImageIcon (won't work for WebP)
+        ImageIcon fallback = new ImageIcon(file.getAbsolutePath());
+        if (fallback.getIconWidth() > 0 && fallback.getIconHeight() > 0) {
+            return fallback;
+        }
+        return null;
     }
 
     @Override

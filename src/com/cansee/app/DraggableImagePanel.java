@@ -5,7 +5,9 @@ import javax.swing.border.LineBorder;
 import java.awt.*;
 import java.awt.event.*;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.io.File;
+import javax.imageio.ImageIO;
 
 public class DraggableImagePanel extends JPanel {
     private JLabel titleLabel;
@@ -80,10 +82,23 @@ public class DraggableImagePanel extends JPanel {
     public void loadImage(File file) {
         if (file == null || !file.exists()) return;
 
-        originalImage = new ImageIcon(file.getAbsolutePath()).getImage();
+        originalImage = loadImageFromFile(file);
+        if (originalImage == null) {
+            originalImage = new ImageIcon(file.getAbsolutePath()).getImage();
+        }
         zoom = 1.0;
         imageOffset = new Point(0, 0);
         centerImage();
+    }
+
+    private Image loadImageFromFile(File file) {
+        try {
+            BufferedImage buf = ImageIO.read(file);
+            if (buf != null && buf.getWidth() > 0 && buf.getHeight() > 0) {
+                return buf;
+            }
+        } catch (Exception ignored) {}
+        return null;
     }
 
     public void clearImage() {
