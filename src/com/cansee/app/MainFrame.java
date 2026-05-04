@@ -27,9 +27,12 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.*;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainFrame extends JFrame {
     private static final String PROJECT_ROOT = System.getProperty("user.dir")
@@ -72,6 +75,8 @@ public class MainFrame extends JFrame {
     private List<File> iterationFiles;
     private List<File> batchFiles;
     private Map<File, List<File>> batchIterationsMap;
+    // Track which iteration files have been saved by the user
+    private Map<File, Set<File>> savedIterations;
     private int currentIterationIndex;
     private int currentBatchIndex;
     private ExecutorService executorService;
@@ -89,11 +94,135 @@ public class MainFrame extends JFrame {
         iterationFiles = new ArrayList<>();
         batchFiles = new ArrayList<>();
         batchIterationsMap = new HashMap<>();
+        savedIterations = new HashMap<>();
         currentIterationIndex = -1;
         currentBatchIndex = -1;
         advancedParams = AdvancedParams.defaults();
+        cleanupResultsTempFiles();
         initComponents();
         loadModels(currentModelFolder);
+        setupWindowCloseHandler();
+    }
+
+    private void setupWindowCloseHandler() {
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                handleWindowClosing();
+            }
+        });
+    }
+
+    private void handleWindowClosing() {
+        List<File> unsavedFiles = getUnsavedGeneratedFiles();
+        if (unsavedFiles.isEmpty()) {
+            cleanupAndDispose();
+            return;
+        }
+        int count = unsavedFiles.size();
+        String message = count == 1
+            ? "有 " + count + " 张生成的图片尚未保存，是否放弃保存并关闭程序？"
+            : "有 " + count + " 张生成的图片尚未保存，是否放弃保存并关闭程序？";
+        int choice = JOptionPane.showConfirmDialog(this, message, "确认关闭",
+                JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+        if (choice == JOptionPane.YES_OPTION) {
+            deleteGeneratedFiles(unsavedFiles);
+            cleanupAndDispose();
+        } else {
+            File latestUnsaved = unsavedFiles.get(unsavedFiles.size() - 1);
+            showUnsavedImage(latestUnsaved);
+        }
+    }
+
+    private List<File> getUnsavedGeneratedFiles() {
+        List<File> unsaved = new ArrayList<>();
+        for (Map.Entry<File, List<File>> entry : batchIterationsMap.entrySet()) {
+            File sourceFile = entry.getKey();
+            List<File> iterations = entry.getValue();
+            Set<File> saved = savedIterations.getOrDefault(sourceFile, new HashSet<>());
+            for (File iteration : iterations) {
+                if (!saved.contains(iteration)) {
+                    unsaved.add(iteration);
+                }
+            }
+        }
+        return unsaved;
+    }
+
+    private void deleteGeneratedFiles(List<File> files) {
+        for (File f : files) {
+            try {
+                Files.deleteIfExists(f.toPath());
+            } catch (Exception e) {
+                // ignore
+            }
+        }
+        // Also clean up any temp files in inputs/
+        try {
+            File inputsDir = new File(INPUT_DIR);
+            File[] tempFiles = inputsDir.listFiles((dir, name) -> name.startsWith("temp_"));
+            if (tempFiles != null) {
+                for (File f : tempFiles) {
+                    try {
+                        Files.deleteIfExists(f.toPath());
+                    } catch (Exception e) {
+                        // ignore
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // ignore
+        }
+    }
+
+    private void showUnsavedImage(File imageFile) {
+        for (int i = 0; i < batchFiles.size(); i++) {
+            File batchFile = batchFiles.get(i);
+            List<File> iterations = batchIterationsMap.get(batchFile);
+            if (iterations != null && iterations.contains(imageFile)) {
+                batchJList.setSelectedIndex(i);
+                int idx = iterations.indexOf(imageFile);
+                currentBatchIndex = i;
+                selectedFile = batchFile;
+                iterationFiles = new ArrayList<>(iterations);
+                showIteration(idx);
+                return;
+            }
+        }
+    }
+
+    private void cleanupAndDispose() {
+        executorService.shutdown();
+        cleanupResultsTempFiles();
+        dispose();
+    }
+
+    public static void cleanupResultsTempFiles() {
+        cleanupResultsTempFiles(PROJECT_ROOT + "/results");
+    }
+
+    public static void cleanupResultsTempFiles(String resultsPath) {
+        File dir = new File(resultsPath);
+        File[] files = dir.listFiles((d, name) -> name.startsWith("temp_") || name.contains("_out_"));
+        if (files != null) {
+            for (File f : files) {
+                try {
+                    Files.deleteIfExists(f.toPath());
+                } catch (Exception ignored) {}
+            }
+        }
+    }
+
+    private static String formatErrorMessage(Throwable ex) {
+        String msg = ex.getMessage();
+        if (msg == null || msg.isBlank()) {
+            return "发生未知错误";
+        }
+        if (msg.length() > 200) {
+            return msg.substring(0, 200) + "...";
+        }
+        return msg.replaceAll("[\r\n]+", " ");
     }
 
     private void initComponents() {
@@ -807,6 +936,7 @@ public class MainFrame extends JFrame {
             }
             batchFiles.clear();
             batchIterationsMap.clear();
+            savedIterations.clear();
             for (File f : files) {
                 if (f.exists() && UIConstants.isImageFile(f.getName())) {
                     batchFiles.add(f);
@@ -998,6 +1128,7 @@ public class MainFrame extends JFrame {
                             adjustReason = "自动调整: 放大=" + effectiveScale + " 迭代=" + effectiveIterations + "（保守策略，以最大图片为基准）";
                         }
                     } else {
+                        perFileParams = new java.util.HashMap<>();
                         // MAX_AS_BASIS
                         for (File f : batchFiles) {
                             int[] res = getImageResolution(f);
@@ -1110,9 +1241,9 @@ public class MainFrame extends JFrame {
                 }
             } catch (Exception ex) {
                 SwingUtilities.invokeLater(() -> {
-                    statusLabel.setText(UIConstants.STATUS_ERROR_PREFIX + ex.getMessage());
+                    statusLabel.setText(UIConstants.STATUS_ERROR_PREFIX + formatErrorMessage(ex));
                     statusLabel.setForeground(Color.RED);
-                    JOptionPane.showMessageDialog(MainFrame.this, "处理失败: " + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+                    JOptionPane.showMessageDialog(MainFrame.this, "处理失败: " + formatErrorMessage(ex), "错误", JOptionPane.ERROR_MESSAGE);
                 });
             } finally {
                 SwingUtilities.invokeLater(() -> {
@@ -1199,10 +1330,17 @@ public class MainFrame extends JFrame {
             }
             try {
                 Files.copy(fileToSave.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                markAsSaved(fileToSave);
                 JOptionPane.showMessageDialog(this, "保存成功: " + destFile.getName(), "成功", JOptionPane.INFORMATION_MESSAGE);
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this, "保存失败: " + ex.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+                JOptionPane.showMessageDialog(this, "保存失败: " + formatErrorMessage(ex), "错误", JOptionPane.ERROR_MESSAGE);
             }
+        }
+    }
+
+    private void markAsSaved(File iterationFile) {
+        if (selectedFile != null) {
+            savedIterations.computeIfAbsent(selectedFile, k -> new HashSet<>()).add(iterationFile);
         }
     }
 

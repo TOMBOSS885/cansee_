@@ -134,6 +134,7 @@ public class ImageProcessor {
         Files.deleteIfExists(tempInput);
 
         if (exitCode != 0) {
+            Files.deleteIfExists(expectedResult);
             String errorMsg = stderrOutput.toString();
             if (errorMsg.isEmpty()) {
                 errorMsg = "Python script exited with code " + exitCode;
