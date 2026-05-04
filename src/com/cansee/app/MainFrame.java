@@ -1107,20 +1107,20 @@ public class MainFrame extends JFrame {
                                     break;
                                 }
                             }
-                            if (effectiveIterations == iterations && iterations == 1) {
-                                for (int s = scale; s >= 2; s--) {
-                                    for (int iter = 5; iter >= 1; iter--) {
-                                        int finalW = (int) (maxRes[0] * Math.pow(s, iter));
-                                        int finalH = (int) (maxRes[1] * Math.pow(s, iter));
-                                        if (finalW <= MAX_RESOLUTION && finalH <= MAX_RESOLUTION) {
-                                            effectiveScale = s;
-                                            effectiveIterations = iter;
-                                            break;
-                                        }
+                            if (effectiveIterations == iterations) {
+                            for (int s = scale - 1; s >= 2; s--) {
+                                for (int iter = 5; iter >= 1; iter--) {
+                                    int finalW = (int) (maxRes[0] * Math.pow(s, iter));
+                                    int finalH = (int) (maxRes[1] * Math.pow(s, iter));
+                                    if (finalW <= MAX_RESOLUTION && finalH <= MAX_RESOLUTION) {
+                                        effectiveScale = s;
+                                        effectiveIterations = iter;
+                                        break;
                                     }
-                                    if (effectiveIterations != iterations) break;
                                 }
+                                if (effectiveIterations != iterations) break;
                             }
+                        }
                         }
                         for (File f : batchFiles) processFiles.add(f);
                         if (effectiveScale != scale || effectiveIterations != iterations) {
