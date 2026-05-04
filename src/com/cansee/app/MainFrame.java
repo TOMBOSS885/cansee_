@@ -1,38 +1,82 @@
 package com.cansee.app;
 
-import com.cansee.util.ModelScanner;
-import com.cansee.util.ImageProcessor;
-import com.cansee.util.VideoProcessor;
-import com.cansee.gui.AdvancedParamsDialog;
-import com.cansee.gui.AdvancedParamsDialog.AdvancedParams;
-import com.cansee.gui.AdvancedParamsDialog.BatchStrategy;
-
-import javax.swing.*;
-import javax.swing.border.EmptyBorder;
-import javax.swing.border.LineBorder;
-import javax.swing.filechooser.FileNameExtensionFilter;
-import java.awt.*;
-import java.awt.event.*;
+import java.awt.BasicStroke;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Cursor;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Image;
+import java.awt.Insets;
+import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.awt.geom.RoundRectangle2D;
-import java.io.File;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
-import java.io.IOException;
-import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
+import javax.swing.Box;
+import javax.swing.DefaultListCellRenderer;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JFileChooser;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
+import javax.swing.JPanel;
+import javax.swing.JProgressBar;
+import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.JToggleButton;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.UIManager;
+import javax.swing.border.EmptyBorder;
+import javax.swing.border.LineBorder;
+import javax.swing.filechooser.FileNameExtensionFilter;
+
+import com.cansee.gui.AdvancedParamsDialog;
+import com.cansee.gui.AdvancedParamsDialog.AdvancedParams;
+import com.cansee.gui.AdvancedParamsDialog.BatchStrategy;
+import com.cansee.util.ImageProcessor;
+import com.cansee.util.ModelScanner;
+import com.cansee.util.VideoProcessor;
 
 public class MainFrame extends JFrame {
     private static final String PROJECT_ROOT = System.getProperty("user.dir")
@@ -87,6 +131,7 @@ public class MainFrame extends JFrame {
     private boolean isVideoMode = false;
     private JPanel batchListPanel;
     private JList<File> batchJList;
+    private final Map<File, int[]> resolutionCache = new HashMap<>();
 
     public MainFrame() {
         executorService = Executors.newSingleThreadExecutor();
@@ -565,7 +610,7 @@ public class MainFrame extends JFrame {
                     File f = (File) value;
                     int scale = scaleComboBox != null ? (Integer) scaleComboBox.getSelectedItem() : 2;
                     int iterations = iterationComboBox != null ? (Integer) iterationComboBox.getSelectedItem() : 1;
-                    int[] res = getImageResolution(f);
+                    int[] res = getCachedResolution(f);
                     String name = f.getName();
                     if (res != null) {
                         int finalW = (int) (res[0] * Math.pow(scale, iterations));
@@ -955,6 +1000,7 @@ public class MainFrame extends JFrame {
             resetIterationState();
             rightImagePanel.clearImage();
             saveAsButton.setEnabled(false);
+            warmResolutionCache(batchFiles);
             if (!batchFiles.isEmpty()) {
                 checkBatchResolutions();
             } else {
@@ -1029,7 +1075,7 @@ public class MainFrame extends JFrame {
                     if (strategy == BatchStrategy.PER_FILE) {
                         perFileParams = new java.util.HashMap<>();
                         for (File f : batchFiles) {
-                            int[] res = getImageResolution(f);
+                            int[] res = getCachedResolution(f);
                             if (res == null) {
                                 perFileParams.put(f, new int[]{scale, iterations});
                                 processFiles.add(f);
@@ -1091,14 +1137,14 @@ public class MainFrame extends JFrame {
                         File maxFile = null;
                         int maxArea = 0;
                         for (File f : batchFiles) {
-                            int[] res = getImageResolution(f);
+                            int[] res = getCachedResolution(f);
                             if (res != null) {
                                 int area = res[0] * res[1];
                                 if (area > maxArea) { maxArea = area; maxFile = f; }
                             }
                         }
                         if (maxFile != null) {
-                            int[] maxRes = getImageResolution(maxFile);
+                            int[] maxRes = getCachedResolution(maxFile);
                             for (int iter = iterations; iter >= 1; iter--) {
                                 int finalW = (int) (maxRes[0] * Math.pow(scale, iter));
                                 int finalH = (int) (maxRes[1] * Math.pow(scale, iter));
@@ -1131,7 +1177,7 @@ public class MainFrame extends JFrame {
                         perFileParams = new java.util.HashMap<>();
                         // MAX_AS_BASIS
                         for (File f : batchFiles) {
-                            int[] res = getImageResolution(f);
+                            int[] res = getCachedResolution(f);
                             if (res == null) {
                                 perFileParams.put(f, new int[]{scale, iterations});
                                 processFiles.add(f);
@@ -1344,13 +1390,34 @@ public class MainFrame extends JFrame {
         }
     }
 
-        private int[] getImageResolution(File file) {
+    private int[] getImageResolution(File file) {
+        // 1) Fast path: read only image header (no pixel decode)
+        try (ImageInputStream iis = ImageIO.createImageInputStream(file)) {
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(iis);
+            if (readers.hasNext()) {
+                ImageReader reader = readers.next();
+                try {
+                    reader.setInput(iis, false, true);
+                    int w = reader.getWidth(0);
+                    int h = reader.getHeight(0);
+                    if (w > 0 && h > 0) {
+                        return new int[]{w, h};
+                    }
+                } finally {
+                    reader.dispose();
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // 2) Fallback: full decode via ImageIO
         try {
-            java.awt.image.BufferedImage img = javax.imageio.ImageIO.read(file);
+            java.awt.image.BufferedImage img = ImageIO.read(file);
             if (img != null && img.getWidth() > 0 && img.getHeight() > 0) {
                 return new int[]{img.getWidth(), img.getHeight()};
             }
         } catch (Exception ignored) {}
+
+        // 3) Last resort: Toolkit-based (won't work for WebP)
         try {
             ImageIcon icon = new ImageIcon(file.getAbsolutePath());
             Image img = icon.getImage();
@@ -1363,8 +1430,18 @@ public class MainFrame extends JFrame {
         return null;
     }
 
-    private boolean isResolutionSafe(File file, int scale, int iterations) {
+    private int[] getCachedResolution(File file) {
+        int[] cached = resolutionCache.get(file);
+        if (cached != null) return cached;
         int[] res = getImageResolution(file);
+        if (res != null) {
+            resolutionCache.put(file, res);
+        }
+        return res;
+    }
+
+    private boolean isResolutionSafe(File file, int scale, int iterations) {
+        int[] res = getCachedResolution(file);
         if (res == null) return true;
         int finalW = (int) (res[0] * Math.pow(scale, iterations));
         int finalH = (int) (res[1] * Math.pow(scale, iterations));
@@ -1372,12 +1449,20 @@ public class MainFrame extends JFrame {
     }
 
     private int[] getFinalResolution(File file, int scale, int iterations) {
-        int[] res = getImageResolution(file);
+        int[] res = getCachedResolution(file);
         if (res == null) return null;
         return new int[]{
             (int) (res[0] * Math.pow(scale, iterations)),
             (int) (res[1] * Math.pow(scale, iterations))
         };
+    }
+
+    /** Pre-compute and cache resolutions for a list of files (background). */
+    private void warmResolutionCache(List<File> files) {
+        resolutionCache.clear();
+        for (File f : files) {
+            getCachedResolution(f);
+        }
     }
 
     private void checkBatchResolutions() {
